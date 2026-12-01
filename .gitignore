@@ -1,23 +1,19 @@
-# Dependencies
-node_modules/
-
-# Build output
-dist/
-
-# Environment variables (API keys etc.)
-.env
-.env.*
-!.env.example
-
 # Logs
 logs
 *.log
 npm-debug.log*
 
-# Uploaded files
-uploads/
+# Generated files
+node_modules
+dist
 
-# System / IDE
+# Optional npm cache directory
+.npm
+
+# System files and IDE settings folders
 .DS_Store
 .idea
 .vscode
+
+# Secrets
+.env
