@@ -1,69 +1,76 @@
 import type { Request, Response } from 'express';
-
-// GET /chats → 200
-export const getChats = (req: Request, res: Response): void => {
-  res.status(200).json({
-    success: true,
-    data: [
-      {
-        id: 'chat_001',
-        title: 'Questions about my notes',
-        createdAt: '2026-01-01T00:00:00Z',
-      },
-      {
-        id: 'chat_002',
-        title: 'Research paper summary',
-        createdAt: '2026-01-02T00:00:00Z',
-      },
-    ],
-    error: null,
-  });
-};
+import mongoose from 'mongoose';
+import Chat from '../models/chat.js';
+import Message from '../models/message.js';
+import { isNonEmptyString, sendError } from '../utils/http.js';
 
 // POST /chats → 201
-export const createChat = (req: Request, res: Response): void => {
-  res.status(201).json({
-    success: true,
-    data: {
-      id: 'chat_003',
-      title: 'New chat',
-      createdAt: '2026-01-03T00:00:00Z',
-    },
-    error: null,
+export const createChat = async (
+  req: Request,
+  res: Response,
+): Promise<void> => {
+  const { title } = req.body ?? {};
+
+  if (!isNonEmptyString(title)) {
+    sendError(res, 400, 'title is required');
+    return;
+  }
+
+  const chat = await Chat.create({ title, userId: req.user!.userId });
+
+  res.status(201).json({ success: true, data: chat, error: null });
+};
+
+// GET /chats → 200
+export const getChats = async (req: Request, res: Response): Promise<void> => {
+  const chats = await Chat.find({ userId: req.user!.userId }).sort({
+    createdAt: -1,
   });
+
+  res.status(200).json({ success: true, data: chats, error: null });
 };
 
 // GET /chats/:id → 200
-export const getChatById = (req: Request, res: Response): void => {
-  res.status(200).json({
-    success: true,
-    data: {
-      id: req.params.id,
-      title: 'Questions about my notes',
-      createdAt: '2026-01-01T00:00:00Z',
-      messages: [
-        { role: 'user', content: 'What is chapter 1 about?' },
-        { role: 'assistant', content: 'Chapter 1 introduces the topic.' },
-      ],
-    },
-    error: null,
+export const getChat = async (req: Request, res: Response): Promise<void> => {
+  const userId = req.user!.userId;
+
+  // A malformed id would make Mongoose throw a CastError (500); treat it as not found.
+  if (!mongoose.isValidObjectId(req.params.id)) {
+    sendError(res, 404, 'Chat not found');
+    return;
+  }
+
+  const chat = await Chat.findOne({ _id: req.params.id, userId });
+  if (!chat) {
+    sendError(res, 404, 'Chat not found');
+    return;
+  }
+
+  const messages = await Message.find({ chatId: chat._id }).sort({
+    createdAt: 1,
   });
+
+  res.status(200).json({ success: true, data: { chat, messages }, error: null });
 };
 
-// DELETE /chats/:id → 204 (no response body)
-export const deleteChat = (req: Request, res: Response): void => {
+// DELETE /chats/:id → 204
+export const deleteChat = async (
+  req: Request,
+  res: Response,
+): Promise<void> => {
+  const userId = req.user!.userId;
+
+  if (!mongoose.isValidObjectId(req.params.id)) {
+    sendError(res, 404, 'Chat not found');
+    return;
+  }
+
+  const chat = await Chat.findOneAndDelete({ _id: req.params.id, userId });
+  if (!chat) {
+    sendError(res, 404, 'Chat not found');
+    return;
+  }
+
+  await Message.deleteMany({ chatId: chat._id });
   res.status(204).send();
-};
-
-// POST /chats/:id/messages → 201
-export const sendMessage = (req: Request, res: Response): void => {
-  res.status(201).json({
-    success: true,
-    data: {
-      chatId: req.params.id,
-      message: { role: 'user', content: 'What is chapter 2 about?' },
-      reply: { role: 'assistant', content: 'Chapter 2 covers the methods.' },
-    },
-    error: null,
-  });
 };
