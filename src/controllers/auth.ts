@@ -1,39 +1,12 @@
 import type { Request, Response } from 'express';
 import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
+import mongoose from 'mongoose';
 import User from '../models/user.js';
+import { isNonEmptyString, sendError } from '../utils/http.js';
 
 const MIN_PASSWORD_LENGTH = 8;
 const INVALID_CREDENTIALS = 'Invalid email or password';
-
-const sendError = (
-  res: Response,
-  statusCode: number,
-  message: string,
-): void => {
-  res.status(statusCode).json({
-    success: false,
-    data: null,
-    error: { message },
-  });
-};
-
-// Only accept non-empty strings, so objects like { "$gt": "" } can't reach Mongo queries.
-const isNonEmptyString = (value: unknown): value is string =>
-  typeof value === 'string' && value.trim().length > 0;
-
-export const getCurrentUser = (req: Request, res: Response): void => {
-  res.status(200).json({
-    success: true,
-    data: {
-      userId: 'user_001',
-      email: 'user@example.com',
-      name: 'John Doe',
-      createdAt: '2026-01-01T00:00:00Z',
-    },
-    error: null,
-  });
-};
 
 // POST /auth/register → 201
 export const registerUser = async (
@@ -47,7 +20,7 @@ export const registerUser = async (
     !isNonEmptyString(password) ||
     !isNonEmptyString(name)
   ) {
-    sendError(res, 400, 'Email, password, and name are required');
+    sendError(res, 400, 'email, password, and name are required');
     return;
   }
 
@@ -64,20 +37,14 @@ export const registerUser = async (
 
   try {
     const user = await User.create({ email, password: hashedPassword, name });
-
     res.status(201).json({
       success: true,
-      data: {
-        userId: user._id.toString(),
-        email: user.email,
-        name: user.name,
-      },
+      data: { userId: user._id, email: user.email, name: user.name },
       error: null,
     });
-  } catch (err) {
-    // 11000 = MongoDB duplicate key error (unique index on email).
-    if ((err as { code?: number }).code === 11000) {
-      sendError(res, 409, 'A user with this email already exists');
+  } catch (err: unknown) {
+    if (err instanceof mongoose.mongo.MongoServerError && err.code === 11000) {
+      sendError(res, 409, 'Email already in use');
       return;
     }
     throw err;
@@ -89,18 +56,14 @@ export const loginUser = async (req: Request, res: Response): Promise<void> => {
   const { email, password } = req.body ?? {};
 
   if (!isNonEmptyString(email) || !isNonEmptyString(password)) {
-    sendError(res, 400, 'Email and password are required');
+    sendError(res, 400, 'email and password are required');
     return;
   }
 
+  // Same message for "no such user" and "wrong password" so attackers
+  // can't use this endpoint to discover which emails are registered.
   const user = await User.findOne({ email });
-  if (!user) {
-    sendError(res, 401, INVALID_CREDENTIALS);
-    return;
-  }
-
-  const isMatch = await bcrypt.compare(password, user.password);
-  if (!isMatch) {
+  if (!user || !(await bcrypt.compare(password, user.password))) {
     sendError(res, 401, INVALID_CREDENTIALS);
     return;
   }
@@ -118,12 +81,26 @@ export const loginUser = async (req: Request, res: Response): Promise<void> => {
     success: true,
     data: {
       token,
-      user: {
-        userId: user._id.toString(),
-        email: user.email,
-        name: user.name,
-      },
+      user: { userId: user._id, email: user.email, name: user.name },
     },
+    error: null,
+  });
+};
+
+// GET /auth/me → 200 (requires auth)
+export const getCurrentUser = async (
+  req: Request,
+  res: Response,
+): Promise<void> => {
+  const user = await User.findById(req.user!.userId, '-password');
+  if (!user) {
+    sendError(res, 404, 'User not found');
+    return;
+  }
+
+  res.status(200).json({
+    success: true,
+    data: { userId: user._id, email: user.email, name: user.name },
     error: null,
   });
 };
