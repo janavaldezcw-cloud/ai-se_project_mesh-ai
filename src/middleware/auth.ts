@@ -6,7 +6,7 @@ export const auth = (req: Request, res: Response, next: NextFunction): void => {
   const header = req.headers.authorization;
 
   if (!header || !header.startsWith('Bearer ')) {
-    sendError(res, 401, 'Authorization required');
+    sendError(res, 401, 'Authorization token required');
     return;
   }
 
@@ -18,6 +18,6 @@ export const auth = (req: Request, res: Response, next: NextFunction): void => {
     req.user = { userId: payload.userId };
     next();
   } catch {
-    sendError(res, 401, 'Authorization required');
+    sendError(res, 401, 'Invalid or expired token');
   }
 };
